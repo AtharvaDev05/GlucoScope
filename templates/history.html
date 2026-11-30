@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Screening History — GlucoScope AI{% endblock %}
+
+{% block content %}
+<section class="card">
+  <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:1rem;">
+    <div>
+      <h1 style="margin-bottom:0.2rem;">Anonymized Screening History</h1>
+      <p class="muted" style="margin:0;">Track repeat checkups and metabolic risk score trends over time.</p>
+    </div>
+    <form method="GET" action="{{ url_for('main.history') }}" style="display:flex; gap:0.5rem; align-items:center;">
+      <select name="tag" style="padding:0.45rem 0.7rem; border-radius:8px; border:1px solid var(--border); background:var(--surface-alt); color:var(--text);">
+        <option value="">All Patient Tags</option>
+        {% for tag in tags %}
+        <option value="{{ tag }}" {% if tag == selected_tag %}selected{% endif %}>{{ tag }}</option>
+        {% endfor %}
+      </select>
+      <button type="submit" class="btn btn-outline btn-sm">Filter</button>
+    </form>
+  </div>
+</section>
+
+{% if screenings|length >= 2 %}
+<section class="card">
+  <h2>Longitudinal Risk Score Trend {% if selected_tag %}({{ selected_tag }}){% endif %}</h2>
+  <svg id="history-trend-svg" viewBox="0 0 680 170" style="width:100%; max-height:200px;"></svg>
+</section>
+{% endif %}
+
+<section class="card">
+  {% if screenings %}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>ID</th>
+          <th>Timestamp</th>
+          <th>Tag</th>
+          <th>Predicted Stage</th>
+          <th>Risk Score</th>
+          <th>Glucose</th>
+          <th>BMI</th>
+          <th>TG/HDL</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in screenings %}
+        <tr>
+          <td>#{{ row.id }}</td>
+          <td>{{ row.created_at }}</td>
+          <td><strong>{{ row.patient_tag }}</strong></td>
+          <td>
+            {% set cls = "badge-normal" if row.predicted_class == "Non Diabetic" else ("badge-borderline" if row.predicted_class == "Prediabetic" else "badge-high") %}
+            <span class="badge {{ cls }}">{{ row.predicted_class }}</span>
+          </td>
+          <td><strong>{{ row.risk_score }}</strong> / 100</td>
+          <td>{{ row.inputs.Glucose }} mg/dL</td>
+          <td>{{ row.inputs.BMI }} kg/m²</td>
+          <td>{{ row.derived_ratios.TG_HDL_Ratio }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="muted">No screening records found yet. <a href="{{ url_for('main.screen') }}">Run your first patient screening</a>.</p>
+  {% endif %}
+</section>
+{% endblock %}
+
+{% block scripts %}
+{% if screenings|length >= 2 %}
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+<script>
+  document.addEventListener("DOMContentLoaded", function () {
+    const pts = {{ screenings | tojson }};
+    if (window.renderHistoryTrend) {
+      window.renderHistoryTrend("history-trend-svg", pts);
+    }
+  });
+</script>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,206 @@
+{% extends "base.html" %}
+{% block title %}Patient Screening — GlucoScope AI{% endblock %}
+
+{% block content %}
+<div class="card">
+  <div class="tabs">
+    <button type="button" class="tab-btn active" data-tab="single-tab">Single-Patient Assessment</button>
+    <button type="button" class="tab-btn" data-tab="batch-tab">CSV Batch Upload</button>
+  </div>
+
+  <div id="single-tab" class="tab-panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
+      <div>
+        <h1 style="margin-bottom:0.2rem;">Single-Patient Clinical Screening</h1>
+        <p class="muted" style="margin:0;">Enter laboratory biomarkers to compute 3-class calibrated risk, derived ratios, and SHAP explanations.</p>
+      </div>
+      <div style="display:flex; gap:0.45rem; flex-wrap:wrap;">
+        <button type="button" class="btn btn-outline btn-sm preset-btn" data-preset="healthy">Healthy Preset</button>
+        <button type="button" class="btn btn-outline btn-sm preset-btn" data-preset="prediabetic">Prediabetic Preset</button>
+        <button type="button" class="btn btn-outline btn-sm preset-btn" data-preset="diabetic">High-Risk Preset</button>
+      </div>
+    </div>
+
+    {% if errors %}
+    <div class="alert-error">
+      <strong>Please correct the following validation errors:</strong>
+      <ul style="margin:0.4rem 0 0 1.2rem;">
+        {% for err in errors %}
+        <li>{{ err }}</li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <form action="{{ url_for('main.predict_form') }}" method="POST" id="single-screen-form">
+      <div class="field" style="max-width:340px; margin-bottom:1rem;">
+        <label for="patient_tag">Session / Patient Tag (Optional)</label>
+        <input type="text" id="patient_tag" name="patient_tag" placeholder="e.g. Patient-A or Checkup-Jan"
+               value="{{ form_values.get('patient_tag', '') }}" />
+        <span class="hint">Used to group repeat checkups in History. No PII required.</span>
+      </div>
+
+      <div class="form-grid">
+        {% for key in base_features %}
+        {% set spec = schema[key] %}
+        <div class="field">
+          <label for="field_{{ key }}">
+            {{ spec.label }} {% if spec.unit %}({{ spec.unit }}){% endif %}
+          </label>
+          {% if spec.type == 'categorical' %}
+          <select id="field_{{ key }}" name="{{ key }}" required>
+            <option value="F" {% if form_values.get(key, spec.default)|string|upper in ['F', '0'] %}selected{% endif %}>Female (F)</option>
+            <option value="M" {% if form_values.get(key, spec.default)|string|upper in ['M', '1'] %}selected{% endif %}>Male (M)</option>
+          </select>
+          <span class="hint">Biological sex</span>
+          {% else %}
+          <input
+            type="number"
+            id="field_{{ key }}"
+            name="{{ key }}"
+            min="{{ spec.min }}"
+            max="{{ spec.max }}"
+            step="{{ spec.step }}"
+            value="{{ form_values.get(key, spec.default) }}"
+            required
+          />
+          <span class="hint">Valid: {{ spec.min }}–{{ spec.max }} {{ spec.unit }} | Normal: {{ spec.normal_text }}</span>
+          {% endif %}
+        </div>
+        {% endfor %}
+      </div>
+
+      <div style="margin-top:1.35rem;">
+        <button type="submit" class="btn btn-primary">Run Clinical Risk Assessment</button>
+      </div>
+    </form>
+  </div>
+
+  <div id="batch-tab" class="tab-panel hidden">
+    <h1>CSV Batch Screening</h1>
+    <p class="muted">
+      Upload a CSV containing columns:
+      <code>Gender, AGE, Urea, Cr, Glucose, Chol, TG, HDL, LDL, VLDL, BMI</code>.
+      Rows are validated against clinical bounds and ranked from highest to lowest risk score.
+    </p>
+    <form id="batch-upload-form" style="display:flex; gap:0.75rem; align-items:center; flex-wrap:wrap; margin-bottom:1rem;">
+      <input type="file" id="batch-file-input" name="file" accept=".csv" required />
+      <button type="submit" class="btn btn-primary">Run Batch Inference</button>
+      <button type="button" id="batch-download-btn" class="btn btn-outline hidden">Download Ranked CSV</button>
+    </form>
+    <div id="batch-error" class="alert-error hidden"></div>
+    <div id="batch-results-area" class="hidden">
+      <div class="grid-4" id="batch-summary-cards"></div>
+      <div class="table-wrap">
+        <table id="batch-results-table">
+          <thead>
+            <tr>
+              <th>Row</th>
+              <th>Predicted Class</th>
+              <th>Risk Score</th>
+              <th>Glucose</th>
+              <th>BMI</th>
+              <th>TG/HDL</th>
+              <th>Non-HDL</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const tabBtns = document.querySelectorAll(".tab-btn");
+    const panels = document.querySelectorAll(".tab-panel");
+    tabBtns.forEach((btn) => {
+      btn.addEventListener("click", () => {
+        tabBtns.forEach((b) => b.classList.remove("active"));
+        panels.forEach((p) => p.classList.add("hidden"));
+        btn.classList.add("active");
+        document.getElementById(btn.dataset.tab).classList.remove("hidden");
+      });
+    });
+
+    const presets = {
+      healthy: { Gender: "F", AGE: 34, Urea: 4.1, Cr: 58, Glucose: 88, Chol: 4.2, TG: 0.9, HDL: 1.7, LDL: 2.1, VLDL: 0.4, BMI: 22.0 },
+      prediabetic: { Gender: "M", AGE: 49, Urea: 5.2, Cr: 74, Glucose: 112, Chol: 5.4, TG: 1.9, HDL: 1.1, LDL: 3.3, VLDL: 0.9, BMI: 27.8 },
+      diabetic: { Gender: "M", AGE: 58, Urea: 6.4, Cr: 85, Glucose: 255, Chol: 6.3, TG: 3.1, HDL: 0.8, LDL: 3.9, VLDL: 1.4, BMI: 33.5 }
+    };
+    document.querySelectorAll(".preset-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const data = presets[btn.dataset.preset];
+        Object.entries(data).forEach(([k, v]) => {
+          const el = document.getElementById("field_" + k);
+          if (el) el.value = v;
+        });
+      });
+    });
+
+    let lastCsvData = "";
+    const batchForm = document.getElementById("batch-upload-form");
+    const dlBtn = document.getElementById("batch-download-btn");
+    const errBox = document.getElementById("batch-error");
+    const resArea = document.getElementById("batch-results-area");
+
+    batchForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      errBox.classList.add("hidden");
+      resArea.classList.add("hidden");
+      dlBtn.classList.add("hidden");
+
+      const fileInput = document.getElementById("batch-file-input");
+      if (!fileInput.files.length) return;
+      const fd = new FormData();
+      fd.append("file", fileInput.files[0]);
+
+      const resp = await fetch("/api/v1/batch-predict", { method: "POST", body: fd });
+      const data = await resp.json();
+      if (!resp.ok) {
+        errBox.textContent = data.error + (data.row_errors ? " First error row " + data.row_errors[0].row + ": " + data.row_errors[0].errors.join(", ") : "");
+        errBox.classList.remove("hidden");
+        return;
+      }
+
+      lastCsvData = data.csv_data;
+      dlBtn.classList.remove("hidden");
+      resArea.classList.remove("hidden");
+
+      const s = data.summary;
+      document.getElementById("batch-summary-cards").innerHTML = `
+        <div class="card"><div class="kpi-label">Patients Screened</div><div class="kpi-value">${s.total_patients}</div></div>
+        <div class="card"><div class="kpi-label">Avg Risk Score</div><div class="kpi-value">${s.average_risk_score}</div></div>
+        <div class="card"><div class="kpi-label">Diabetic</div><div class="kpi-value" style="color:var(--high)">${s.class_counts["Diabetic"]}</div></div>
+        <div class="card"><div class="kpi-label">Prediabetic</div><div class="kpi-value" style="color:var(--borderline)">${s.class_counts["Prediabetic"]}</div></div>
+      `;
+
+      const tbody = document.querySelector("#batch-results-table tbody");
+      tbody.innerHTML = data.results.slice(0, 50).map((r) => `
+        <tr>
+          <td>#${r.row_number}</td>
+          <td><strong>${r.predicted_class}</strong></td>
+          <td>${r.risk_score} / 100</td>
+          <td>${r.Glucose}</td>
+          <td>${r.BMI}</td>
+          <td>${r.TG_HDL_Ratio}</td>
+          <td>${r.Non_HDL_Chol}</td>
+        </tr>
+      `).join("");
+    });
+
+    dlBtn.addEventListener("click", () => {
+      const blob = new Blob([lastCsvData], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "diabetes_batch_predictions.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    });
+  })();
+</script>
+{% endblock %}

@@ -1,0 +1,140 @@
+{% extends "base.html" %}
+{% block title %}Clinical Screening Report — GlucoScope AI{% endblock %}
+
+{% block content %}
+<div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:0.75rem; margin-bottom:1rem;">
+  <div>
+    <h1 style="margin-bottom:0.2rem;">Clinical Risk Report</h1>
+    <p class="muted" style="margin:0;">Screening ID #{{ screening_id }} &bull; Tag: <strong>{{ patient_tag }}</strong></p>
+  </div>
+  <div class="no-print" style="display:flex; gap:0.5rem;">
+    <button type="button" class="btn btn-outline" onclick="window.print()">Download / Print Clinical Report</button>
+    <a href="{{ url_for('main.screen') }}" class="btn btn-primary">New Screening</a>
+  </div>
+</div>
+
+<!-- 1. Risk Overview Card -->
+<section class="card">
+  <div class="risk-gauge-wrap">
+    {% set stage_color = "var(--normal)" if result.predicted_class == "Non Diabetic" else ("var(--borderline)" if result.predicted_class == "Prediabetic" else "var(--high)") %}
+    <div class="risk-score-circle" id="overview-risk-circle" style="border-color: {{ stage_color }};">
+      <span class="score-num" id="overview-risk-score">{{ result.risk_score }}</span>
+      <span class="score-sub">/ 100 Risk</span>
+    </div>
+    <div style="flex:1; min-width:260px;">
+      <div style="display:flex; align-items:center; gap:0.75rem; flex-wrap:wrap;">
+        <h2 style="margin:0;">Predicted Stage:</h2>
+        {% set badge_cls = "badge-normal" if result.predicted_class == "Non Diabetic" else ("badge-borderline" if result.predicted_class == "Prediabetic" else "badge-high") %}
+        <span id="overview-stage-badge" class="badge {{ badge_cls }}">{{ result.predicted_class }}</span>
+      </div>
+
+      <div class="prob-bar" aria-label="3-class probability bar">
+        <div id="prob-seg-normal" class="prob-seg-normal" style="width: {{ (result.probabilities['Non Diabetic'] * 100)|round(1) }}%;"></div>
+        <div id="prob-seg-prediab" class="prob-seg-prediab" style="width: {{ (result.probabilities['Prediabetic'] * 100)|round(1) }}%;"></div>
+        <div id="prob-seg-diab" class="prob-seg-diab" style="width: {{ (result.probabilities['Diabetic'] * 100)|round(1) }}%;"></div>
+      </div>
+
+      <div style="display:flex; gap:1.25rem; flex-wrap:wrap; font-size:0.88rem;">
+        <span><strong style="color:var(--normal);">Non-Diabetic:</strong> <span id="prob-text-normal">{{ "%.1f"|format(result.probabilities['Non Diabetic'] * 100) }}%</span></span>
+        <span><strong style="color:var(--borderline);">Prediabetic:</strong> <span id="prob-text-prediab">{{ "%.1f"|format(result.probabilities['Prediabetic'] * 100) }}%</span></span>
+        <span><strong style="color:var(--high);">Diabetic:</strong> <span id="prob-text-diab">{{ "%.1f"|format(result.probabilities['Diabetic'] * 100) }}%</span></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="grid-2">
+  <!-- 2. Per-Patient SHAP Explainability -->
+  <section class="card">
+    <h2>Per-Patient SHAP Feature Drivers</h2>
+    <p class="muted">Red bars increase metabolic risk; green bars are protective relative to the clinical cohort baseline.</p>
+    <div id="shap-chart-container"></div>
+  </section>
+
+  <!-- 3. Interactive What-If Lifestyle Simulator -->
+  <section class="card no-print" id="what-if-simulator" data-initial-input='{{ result.inputs | tojson }}'>
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; margin-bottom:0.5rem;">
+      <h2 style="margin:0;">"What-If" Lifestyle Simulator</h2>
+      <button type="button" id="sim-reset-btn" class="btn btn-outline btn-sm">Reset</button>
+    </div>
+    <p class="muted" id="sim-status" style="margin-bottom:0.85rem;">Adjust modifiable biomarkers to simulate live risk changes.</p>
+
+    <div class="grid-2" style="gap:0.75rem;">
+      {% for field in ['Glucose', 'BMI', 'TG', 'HDL', 'LDL', 'Chol'] %}
+      {% set spec = schema[field] %}
+      <div class="sim-slider-row">
+        <div class="sim-slider-head">
+          <span>{{ spec.label }} ({{ spec.unit }})</span>
+          <span id="sim-val-{{ field }}">{{ result.inputs[field] }}</span>
+        </div>
+        <input
+          type="range"
+          data-field="{{ field }}"
+          min="{{ spec.min }}"
+          max="{{ spec.max }}"
+          step="{{ spec.step }}"
+          value="{{ result.inputs[field] }}"
+        />
+      </div>
+      {% endfor %}
+    </div>
+
+    <div style="display:flex; gap:1.25rem; margin-top:0.9rem; font-size:0.88rem;">
+      <span><strong>Simulated TG/HDL:</strong> <span id="sim-tg-hdl">{{ result.derived_ratios.TG_HDL_Ratio }}</span></span>
+      <span><strong>Simulated Non-HDL:</strong> <span id="sim-non-hdl">{{ result.derived_ratios.Non_HDL_Chol }}</span> mmol/L</span>
+    </div>
+  </section>
+</div>
+
+<!-- 4. Biomarker Clinical Range Matrix -->
+<section class="card">
+  <h2>Biomarker &amp; Derived Ratio Clinical Range Matrix</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Biomarker</th>
+          <th>Submitted Value</th>
+          <th>Status</th>
+          <th>Position</th>
+          <th>Normal Reference</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in result.biomarker_statuses %}
+        <tr>
+          <td>
+            <strong>{{ item.label }}</strong>
+            {% if item.is_derived %}<span class="muted">(Derived)</span>{% endif %}
+          </td>
+          <td>{{ item.value }} {{ item.unit }}</td>
+          <td>
+            {% set st_cls = "badge-normal" if item.status == "Normal" else ("badge-borderline" if item.status == "Borderline" else "badge-high") %}
+            <span class="badge {{ st_cls }}">{{ item.status }}</span>
+          </td>
+          <td>
+            <div class="range-bar-track">
+              <div class="range-marker" style="left: {{ item.bar_percent }}%;"></div>
+            </div>
+          </td>
+          <td class="muted">{{ item.normal_text }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/charts.js') }}"></script>
+<script src="{{ url_for('static', filename='js/simulator.js') }}"></script>
+<script>
+  document.addEventListener("DOMContentLoaded", function () {
+    const initialShap = {{ result.shap_contributions | tojson }};
+    if (window.renderShapChart) {
+      window.renderShapChart("shap-chart-container", initialShap);
+    }
+  });
+</script>
+{% endblock %}

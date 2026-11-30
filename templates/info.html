@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Clinical Reference Guide — GlucoScope AI{% endblock %}
+
+{% block content %}
+<section class="card">
+  <h1>Clinical Biomarker &amp; Derived Ratio Reference Guide</h1>
+  <p class="muted">
+    Understanding the laboratory markers, derived cardiometabolic ratios, and clinical thresholds used by GlucoScope AI.
+  </p>
+</section>
+
+<section class="card">
+  <h2>Derived Cardiometabolic Biomarkers</h2>
+  <div class="grid-3">
+    <div class="card" style="margin-bottom:0; background:var(--surface-alt);">
+      <h3>TG / HDL Ratio</h3>
+      <p class="muted">Computed as <code>TG / HDL</code>. A validated surrogate marker for insulin resistance and small dense LDL atherogenicity. Values &ge; 3.0 indicate elevated metabolic risk.</p>
+    </div>
+    <div class="card" style="margin-bottom:0; background:var(--surface-alt);">
+      <h3>Non-HDL Cholesterol</h3>
+      <p class="muted">Computed as <code>Total Chol - HDL</code>. Captures all atherogenic apolipoprotein-B containing lipoproteins (LDL + VLDL + remnants).</p>
+    </div>
+    <div class="card" style="margin-bottom:0; background:var(--surface-alt);">
+      <h3>Urea / Creatinine Ratio</h3>
+      <p class="muted">Computed as <code>Urea / Cr</code>. Helps evaluate renal function balance and hydration/catabolic status alongside diabetes screening.</p>
+    </div>
+  </div>
+</section>
+
+<section class="card">
+  <h2>Laboratory Reference Thresholds</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Biomarker</th>
+          <th>Unit</th>
+          <th>Valid Input Range</th>
+          <th>Normal</th>
+          <th>Borderline</th>
+          <th>High Risk</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for key, spec in schema.items() if spec.type == 'numeric' %}
+        <tr>
+          <td><strong>{{ spec.label }}</strong> ({{ key }})</td>
+          <td>{{ spec.unit }}</td>
+          <td>{{ spec.min }}–{{ spec.max }}</td>
+          <td><span class="badge badge-normal">{{ spec.normal_text }}</span></td>
+          <td><span class="badge badge-borderline">{{ spec.borderline_text }}</span></td>
+          <td><span class="badge badge-high">{{ spec.high_text }}</span></td>
+        </tr>
+        {% endfor %}
+        {% for key, spec in derived_schema.items() %}
+        <tr>
+          <td><strong>{{ spec.label }}</strong> (Derived)</td>
+          <td>{{ spec.unit }}</td>
+          <td>Computed</td>
+          <td><span class="badge badge-normal">{{ spec.normal_text }}</span></td>
+          <td><span class="badge badge-borderline">{{ spec.borderline_text }}</span></td>
+          <td><span class="badge badge-high">{{ spec.high_text }}</span></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endblock %}
